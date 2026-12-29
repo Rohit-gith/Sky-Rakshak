@@ -4,3 +4,4 @@ android/.gradle/
 *.jks
 *.keystore
 .vercel/
+.env*
