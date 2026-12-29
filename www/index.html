@@ -9,6 +9,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Sky Rakshak">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-24 -24 48 48'%3E%3Crect x='-24' y='-24' width='48' height='48' rx='10' fill='%23120530'/%3E%3Cpath d='M0-19 6-5 17 7v5L6 9 0 13-6 9l-11 3V7L-6-5z' fill='%2338e8ff'/%3E%3C/svg%3E">
 <title>Sky Rakshak</title>
 <style>
@@ -24,10 +26,10 @@
   /* fixed, so mobile browsers cannot scroll or bounce the page */
   body {
     position: fixed; inset: 0;
-    display: flex; align-items: center; justify-content: center;
     background: linear-gradient(#120530, #070218 60%, #02010a);
   }
-  canvas { display: block; flex: none; touch-action: none; }
+  /* game.js sizes, places and (on upright phones) turns the canvas */
+  canvas { position: absolute; top: 0; left: 0; display: block; transform-origin: 0 0; touch-action: none; }
   /* read by game.js to keep the HUD clear of notches and gesture bars */
   #safe {
     position: fixed; top: 0; left: 0; width: 0; height: 0; pointer-events: none; visibility: hidden;

@@ -9,11 +9,13 @@ const ctx = cv.getContext('2d');
 const safeProbe = document.getElementById('safe');
 let W = 400, H = 700, scale = 1, dpr = 1, bgGrad = null;
 let safeTop = 0, safeL = 0, safeR = 0, safeB = 0; // notch / gesture-bar insets, in game units
-let short = false;                                // phone held sideways: menus switch to two columns
-const MOUSE = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
+let short = false;                                // little height (phones): menus switch to two columns
+let turned = false;                               // canvas is drawn sideways on an upright phone
+const TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const MOUSE = !TOUCH;
 
 // The game world takes the shape of the screen, so it fills every device:
-//   phones upright: 400 wide, as tall as the screen
+//   narrow desktop windows: 400 wide, as tall as the window
 //   tablets / desktop: 640 tall, as wide as the screen
 //   phones sideways: less tall, so that text and buttons stay readable
 function worldSize(cw, ch) {
@@ -23,23 +25,34 @@ function worldSize(cw, ch) {
   return [Math.round(Math.min(h * a, h * 2.6)), h];
 }
 function resize() {
-  const cw = window.innerWidth, ch = window.innerHeight;
-  if (!cw || !ch) return;
+  // the part of the page that is really visible, without browser bars
+  let vw = window.innerWidth, vh = window.innerHeight;
+  const vv = window.visualViewport;
+  if (vv && Math.abs(vv.scale - 1) < 0.01) { vw = Math.min(vw, vv.width); vh = Math.min(vh, vv.height); }
+  if (!vw || !vh) return;
+  // Always landscape on phones and tablets: if the screen is upright, turn the game instead
+  turned = TOUCH && vh > vw;
+  const cw = turned ? vh : vw, ch = turned ? vw : vh;
   const oldW = W, oldH = H;
   [W, H] = worldSize(cw, ch);
-  short = H < 600;
   scale = Math.min(cw / W, ch / H);
   // cap the pixel count so big high-density screens stay smooth
   dpr = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(4e6 / (cw * ch))));
   cv.style.width = W * scale + 'px';
   cv.style.height = H * scale + 'px';
-  cv.width = Math.round(W * scale * dpr);
-  cv.height = Math.round(H * scale * dpr);
+  const bw = Math.round(W * scale * dpr), bh = Math.round(H * scale * dpr);
+  if (cv.width !== bw) cv.width = bw;
+  if (cv.height !== bh) cv.height = bh;
   // insets are measured from the screen edge; the canvas may start a little further in
   const cs = getComputedStyle(safeProbe), mx = (cw - W * scale) / 2, my = (ch - H * scale) / 2;
   const inset = (v, m) => Math.max(0, (parseFloat(v) || 0) - m) / scale;
-  safeTop = inset(cs.paddingTop, my); safeB = inset(cs.paddingBottom, my);
-  safeL = inset(cs.paddingLeft, mx); safeR = inset(cs.paddingRight, mx);
+  // when turned, the game's left edge is the top of the phone
+  cv.style.transform = turned ? `translate(${vw - my}px, ${mx}px) rotate(90deg)` : `translate(${mx}px, ${my}px)`;
+  safeTop = inset(turned ? cs.paddingRight : cs.paddingTop, my);
+  safeB = inset(turned ? cs.paddingLeft : cs.paddingBottom, my);
+  safeL = inset(turned ? cs.paddingTop : cs.paddingLeft, mx);
+  safeR = inset(turned ? cs.paddingBottom : cs.paddingRight, mx);
+  short = W > H && H - safeTop - safeB < 610;
   bgGrad = ctx.createLinearGradient(0, 0, 0, H);
   bgGrad.addColorStop(0, '#120530');
   bgGrad.addColorStop(0.6, '#070218');
@@ -650,9 +663,30 @@ function poly(x, y, n, r, rot) {
   for (let i = 0; i < n; i++) { const a = rot + i * TAU / n; const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
   ctx.closePath();
 }
+// Menus are laid out in a box that is centred in the visible area and shrunk if it
+// would not fit, so nothing can end up under a notch, a browser bar or off the screen.
+let view = { x: 0, y: 0, k: 1 };
+const areaW = () => W - safeL - safeR - 24, areaH = () => H - safeTop - safeB - 12;
+function fit(w, h, draw) {
+  const k = Math.min(1, areaW() / w, areaH() / h);
+  view = { k, x: safeL + (W - safeL - safeR - w * k) / 2, y: safeTop + (H - safeTop - safeB - h * k) / 2 };
+  ctx.save(); ctx.translate(view.x, view.y); ctx.scale(k, k);
+  draw();
+  ctx.restore();
+  view = { x: 0, y: 0, k: 1 };
+}
+function addBtn(b) {
+  const v = view;
+  buttons.push({ x: v.x + b.x * v.k, y: v.y + b.y * v.k, w: b.w * v.k, h: b.h * v.k, cb: b.cb });
+}
+// sparkles from inside a menu box, converted to screen position
+function menuBurst(x, y, col, n, spd) {
+  const v = view;
+  return () => burst(v.x + x * v.k, v.y + y * v.k, col, n, spd, 3, 0.7);
+}
 function button(x, y, w, h, label, cb, col = '#38e8ff', size = 20, disabled = false) {
   const pad = Math.max(0, (60 - h) / 2 - 1); // small buttons get a finger-sized tap area
-  buttons.push({ x, y: y - pad, w, h: h + pad * 2, cb: disabled ? null : cb });
+  addBtn({ x, y: y - pad, w, h: h + pad * 2, cb: disabled ? null : cb });
   ctx.save();
   rr(x, y, w, h, Math.min(14, h / 2));
   ctx.fillStyle = disabled ? 'rgba(255,255,255,0.05)' : hexA(col, 0.16); ctx.fill();
@@ -861,7 +895,7 @@ function drawHUD() {
   }
   // pause button
   const px = x1 - 46, py = y0;
-  buttons.push({ x: px - 12, y: py - 12, w: 58, h: 58, cb: pauseGame });
+  addBtn({ x: px - 12, y: py - 12, w: 58, h: 58, cb: pauseGame });
   ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2;
   rr(px, py, 32, 32, 9); ctx.stroke();
   ctx.fillStyle = '#ffffff'; ctx.fillRect(px + 11, py + 9, 4, 14); ctx.fillRect(px + 18, py + 9, 4, 14);
@@ -906,7 +940,7 @@ function drawTutorial() {
   ctx.beginPath(); ctx.arc(hx, hy, 16 + Math.sin(T * 5) * 2, 0, TAU); ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.4)';
   ctx.beginPath(); ctx.arc(hx, hy, 26 + Math.sin(T * 5) * 3, 0, TAU); ctx.stroke();
-  const ty = H * (short ? 0.27 : 0.34);
+  const ty = Math.max(H * (short ? 0.27 : 0.34), safeTop + 24);
   txt(MOUSE ? 'HOLD & DRAG' : 'DRAG ANYWHERE', W / 2, ty, 26, '#ffffff', 'center', '900');
   txt(MOUSE ? 'or use Arrow keys / WASD' : 'to move & shoot', W / 2, ty + 30, 17, 'rgba(255,255,255,0.8)', 'center', '600');
   txt(MOUSE ? 'LET GO = SLOW-MO' : 'LIFT FINGER = SLOW-MO', W / 2, ty + (short ? 62 : 74), 19, '#8ab4ff', 'center', '900');
@@ -940,7 +974,7 @@ function topCoins() {
   txt(save.coins.toLocaleString(), W - 38 - safeR, safeTop + 27, 18, '#ffd23f', 'right', '800');
 }
 function soundBtn(x = 14 + safeL, y = safeTop + 10) {
-  buttons.push({ x: x - 8, y: y - 8, w: 52, h: 52, cb: () => setMuted(!save.muted) });
+  addBtn({ x: x - 8, y: y - 8, w: 52, h: 52, cb: () => setMuted(!save.muted) });
   ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2; rr(x, y, 36, 36, 10); ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.moveTo(x + 8, y + 14); ctx.lineTo(x + 13, y + 14); ctx.lineTo(x + 19, y + 8); ctx.lineTo(x + 19, y + 28); ctx.lineTo(x + 13, y + 22); ctx.lineTo(x + 8, y + 22); ctx.closePath(); ctx.fill();
@@ -949,93 +983,93 @@ function soundBtn(x = 14 + safeL, y = safeTop + 10) {
   else { ctx.beginPath(); ctx.arc(x + 20, y + 18, 6, -0.9, 0.9); ctx.stroke(); ctx.beginPath(); ctx.arc(x + 20, y + 18, 10, -0.9, 0.9); ctx.stroke(); }
 }
 
-// Centres of the two columns used when the phone is sideways
-function columns() {
-  const mid = (safeL + W - safeR) / 2, off = Math.min((W - safeL - safeR) / 4, 210);
-  return [mid - off, mid + off];
-}
-
 function drawMenu() {
   soundBtn(); topCoins();
-  let lx = W / 2, bx = W / 2, ty = H * 0.2, shipY = H * 0.47, bestY = H * 0.57, by = H * 0.62;
-  if (short) { [lx, bx] = columns(); ty = H * 0.26; shipY = H * 0.68; bestY = H * 0.86; by = H / 2 - 88; }
-  neonTitle('SKY', lx, ty, 58, '#38e8ff');
-  neonTitle('RAKSHAK', lx, ty + 58, short ? 46 : 52, '#ff2e63');
-  txt('Touch to fight. Let go to slow time.', lx, ty + 102, 14, 'rgba(255,255,255,0.7)', 'center', '600');
-  drawShip(lx, shipY + Math.sin(T * 2) * (short ? 5 : 8), skinCol(), short ? 1.8 : 2.2, Math.sin(T * 1.3) * 0.3);
-  if (save.best > 0) txt('BEST  ' + save.best.toLocaleString(), lx, bestY, 16, '#ffd23f', 'center', '800');
-  button(bx - 110, by, 220, 62, 'PLAY', () => newGame(), '#38e8ff', 26);
-  button(bx - 110, by + 76, 220, 52, 'UPGRADES', () => { state = 'shop'; }, '#c77dff', 20);
-  const today = new Date().toDateString();
-  if (save.lastDaily !== today) {
-    const pulse = 1 + Math.sin(T * 5) * 0.03;
-    ctx.save(); ctx.translate(bx, by + 168); ctx.scale(pulse, pulse); ctx.translate(-bx, -(by + 168));
-    button(bx - 110, by + 142, 220, 52, 'DAILY GIFT  +100', () => {
-      save.lastDaily = today; save.coins += 100; store();
-      sfx.power(); burst(bx, by + 168, '#ffd23f', 40, 250, 3, 0.8);
-    }, '#ffd23f', 18);
-    ctx.restore();
-  }
+  const h = short ? 320 : Math.max(580, areaH());
+  fit(short ? 560 : 300, h, () => {
+    let lx = 150, bx = 150, ty = h * 0.16, shipY = h * 0.45, bestY = h * 0.565, by = h * 0.61;
+    if (short) { lx = 140; bx = 440; ty = 48; shipY = 220; bestY = 296; by = 63; }
+    neonTitle('SKY', lx, ty, 58, '#38e8ff');
+    neonTitle('RAKSHAK', lx, ty + 58, short ? 46 : 52, '#ff2e63');
+    txt('Touch to fight. Let go to slow time.', lx, ty + 102, 14, 'rgba(255,255,255,0.7)', 'center', '600');
+    drawShip(lx, shipY + Math.sin(T * 2) * (short ? 5 : 8), skinCol(), short ? 1.8 : 2.2, Math.sin(T * 1.3) * 0.3);
+    if (save.best > 0) txt('BEST  ' + save.best.toLocaleString(), lx, bestY, 16, '#ffd23f', 'center', '800');
+    button(bx - 110, by, 220, 62, 'PLAY', () => newGame(), '#38e8ff', 26);
+    button(bx - 110, by + 76, 220, 52, 'UPGRADES', () => { state = 'shop'; }, '#c77dff', 20);
+    const today = new Date().toDateString();
+    if (save.lastDaily !== today) {
+      const pulse = 1 + Math.sin(T * 5) * 0.03, sparkle = menuBurst(bx, by + 168, '#ffd23f', 40, 250);
+      ctx.save(); ctx.translate(bx, by + 168); ctx.scale(pulse, pulse); ctx.translate(-bx, -(by + 168));
+      button(bx - 110, by + 142, 220, 52, 'DAILY GIFT  +100', () => {
+        save.lastDaily = today; save.coins += 100; store();
+        sfx.power(); sparkle();
+      }, '#ffd23f', 18);
+      ctx.restore();
+    }
+  });
 }
 
 function drawShop() {
   soundBtn(); topCoins();
-  const tight = H - safeTop - safeB < 640; // e.g. iPad with its status bar
-  neonTitle('UPGRADES', W / 2, safeTop + (short ? 32 : tight ? 64 : 80), short ? 28 : 34, '#c77dff');
-  // one centred column, or upgrades left + ships right when sideways
-  const avail = W - safeL - safeR - 32, mid = (safeL + W - safeR) / 2;
-  const total = Math.min(avail, short ? 860 : 480), pw = short ? (total - 20) / 2 : total;
-  const px = mid - total / 2, sx = short ? px + pw + 20 : px;
-  const top = safeTop + (short ? 68 : tight ? 98 : 120), step = short ? Math.min(80, (H - safeB - top - 8) / UPG.length) : 72;
-  let y = top;
-  for (const u of UPG) {
-    const lvl = save.up[u.k], by = y + 14, bx = px + pw - 110;
-    ctx.fillStyle = 'rgba(255,255,255,0.05)'; rr(px, y, pw, 64, 12); ctx.fill();
-    txt(u.name, px + 14, y + 20, 16, '#ffffff', 'left', '900');
-    txt(u.desc, px + 14, y + 40, 12, 'rgba(255,255,255,0.6)', 'left', '600');
-    for (let i = 0; i < u.max; i++) { ctx.fillStyle = i < lvl ? '#c77dff' : 'rgba(255,255,255,0.15)'; ctx.fillRect(px + 14 + i * 16, y + 52, 12, 5); }
-    if (lvl >= u.max) button(bx, by, 98, 36, 'MAX', null, '#4dff88', 15, true);
-    else {
-      const cost = u.costs[lvl], ok = save.coins >= cost;
-      button(bx, by, 98, 36, '● ' + cost, () => {
-        save.coins -= cost; save.up[u.k]++; store(); sfx.power();
-        burst(bx + 49, by + 18, '#c77dff', 25, 180, 3, 0.6);
-      }, '#ffd23f', 15, !ok);
+  // one column, or upgrades left + ships right when there is little height
+  const extra = short ? 0 : clamp(areaH() - 596, 0, 24);
+  const w = short ? clamp(areaW(), 640, 860) : clamp(areaW(), 368, 480);
+  const h = short ? clamp(areaH(), 344, 384) : 596 + extra;
+  fit(w, h, () => {
+    neonTitle('UPGRADES', w / 2, short ? 26 : 62 + extra / 2, short ? 28 : 34, '#c77dff');
+    const pw = short ? (w - 20) / 2 : w, sx = short ? pw + 20 : 0;
+    const top = short ? 60 : 98 + extra, step = short ? (h - top - 64) / 3 : 72;
+    let y = top;
+    for (const u of UPG) {
+      const lvl = save.up[u.k], by = y + 14, bx = pw - 110;
+      ctx.fillStyle = 'rgba(255,255,255,0.05)'; rr(0, y, pw, 64, 12); ctx.fill();
+      txt(u.name, 14, y + 20, 16, '#ffffff', 'left', '900');
+      txt(u.desc, 14, y + 40, 12, 'rgba(255,255,255,0.6)', 'left', '600');
+      for (let i = 0; i < u.max; i++) { ctx.fillStyle = i < lvl ? '#c77dff' : 'rgba(255,255,255,0.15)'; ctx.fillRect(14 + i * 16, y + 52, 12, 5); }
+      if (lvl >= u.max) button(bx, by, 98, 36, 'MAX', null, '#4dff88', 15, true);
+      else {
+        const cost = u.costs[lvl], ok = save.coins >= cost, sparkle = menuBurst(bx + 49, by + 18, '#c77dff', 25, 180);
+        button(bx, by, 98, 36, '● ' + cost, () => {
+          save.coins -= cost; save.up[u.k]++; store(); sfx.power(); sparkle();
+        }, '#ffd23f', 15, !ok);
+      }
+      y += step;
     }
-    y += step;
-  }
-  if (short) y = top - 6;
-  txt('SHIPS', sx + pw / 2, y + 16, 16, 'rgba(255,255,255,0.8)', 'center', '900');
-  y += 34;
-  const cw = pw / SKINS.length;
-  SKINS.forEach((s, i) => {
-    const cx = sx + cw * i + cw / 2, cy = y, owned = save.skins.includes(i), sel = save.skin === i;
-    ctx.fillStyle = sel ? hexA(s.c, 0.2) : 'rgba(255,255,255,0.05)';
-    rr(cx - cw / 2 + 3, cy, cw - 6, 96, 10); ctx.fill();
-    if (sel) { ctx.strokeStyle = s.c; ctx.lineWidth = 2; ctx.stroke(); }
-    ctx.globalAlpha = owned ? 1 : 0.45;
-    drawShip(cx, cy + 36, s.c, 1.2, 0);
-    ctx.globalAlpha = 1;
-    if (owned) txt(sel ? 'USING' : s.n, cx, cy + 78, 11, sel ? s.c : '#ffffff', 'center', '800');
-    else { coinIcon(cx - 18, cy + 78, 5); txt(String(s.cost), cx + 4, cy + 78, 12, save.coins >= s.cost ? '#ffd23f' : 'rgba(255,210,63,0.45)', 'center', '800'); }
-    buttons.push({
-      x: cx - cw / 2, y: cy, w: cw, h: 96, cb: () => {
-        if (owned) { save.skin = i; store(); }
-        else if (save.coins >= s.cost) { save.coins -= s.cost; save.skins.push(i); save.skin = i; store(); sfx.power(); burst(cx, cy + 36, s.c, 30, 180, 3, 0.6); }
-      },
+    if (short) y = top - 4;
+    txt('SHIPS', sx + pw / 2, y + 16, 16, 'rgba(255,255,255,0.8)', 'center', '900');
+    y += 34;
+    const cw = pw / SKINS.length;
+    SKINS.forEach((s, i) => {
+      const cx = sx + cw * i + cw / 2, cy = y, owned = save.skins.includes(i), sel = save.skin === i;
+      const sparkle = menuBurst(cx, cy + 36, s.c, 30, 180);
+      ctx.fillStyle = sel ? hexA(s.c, 0.2) : 'rgba(255,255,255,0.05)';
+      rr(cx - cw / 2 + 3, cy, cw - 6, 96, 10); ctx.fill();
+      if (sel) { ctx.strokeStyle = s.c; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.globalAlpha = owned ? 1 : 0.45;
+      drawShip(cx, cy + 36, s.c, 1.2, 0);
+      ctx.globalAlpha = 1;
+      if (owned) txt(sel ? 'USING' : s.n, cx, cy + 78, 11, sel ? s.c : '#ffffff', 'center', '800');
+      else { coinIcon(cx - 18, cy + 78, 5); txt(String(s.cost), cx + 4, cy + 78, 12, save.coins >= s.cost ? '#ffd23f' : 'rgba(255,210,63,0.45)', 'center', '800'); }
+      addBtn({
+        x: cx - cw / 2, y: cy, w: cw, h: 96, cb: () => {
+          if (owned) { save.skin = i; store(); }
+          else if (save.coins >= s.cost) { save.coins -= s.cost; save.skins.push(i); save.skin = i; store(); sfx.power(); sparkle(); }
+        },
+      });
     });
+    button(sx + pw / 2 - 90, y + 118, 180, 52, 'BACK', () => { state = 'menu'; }, '#38e8ff', 20);
   });
-  button(sx + pw / 2 - 90, Math.min(H - 64 - safeB, y + 118), 180, 52, 'BACK', () => { state = 'menu'; }, '#38e8ff', 20);
 }
 
 function drawPause() {
   ctx.fillStyle = 'rgba(5,1,15,0.75)'; ctx.fillRect(0, 0, W, H);
-  const y = H * (short ? 0.36 : 0.45);
-  neonTitle('PAUSED', W / 2, y - (short ? 62 : 84), 44, '#38e8ff');
-  txt('SCORE  ' + score.toLocaleString(), W / 2, y - (short ? 24 : 36), 16, 'rgba(255,255,255,0.75)', 'center', '800');
-  button(W / 2 - 110, y, 220, 60, 'RESUME', () => { state = 'play'; }, '#4dff88', 24);
-  button(W / 2 - 110, y + 76, 220, 52, 'HOME', () => { endRunEarly(); state = 'menu'; }, '#ff2e63', 20);
-  soundBtn(W / 2 - 18, y + 150);
+  fit(260, 296, () => {
+    neonTitle('PAUSED', 130, 28, 44, '#38e8ff');
+    txt('SCORE  ' + score.toLocaleString(), 130, 66, 16, 'rgba(255,255,255,0.75)', 'center', '800');
+    button(20, 92, 220, 60, 'RESUME', () => { state = 'play'; }, '#4dff88', 24);
+    button(20, 168, 220, 52, 'HOME', () => { endRunEarly(); state = 'menu'; }, '#ff2e63', 20);
+    soundBtn(112, 242);
+  });
 }
 function endRunEarly() {
   // leaving mid-run still banks the coins collected so far
@@ -1046,23 +1080,26 @@ function endRunEarly() {
 
 function drawOver() {
   ctx.fillStyle = `rgba(5,1,15,${Math.min(0.8, overT * 2)})`; ctx.fillRect(0, 0, W, H);
-  let sx = W / 2, bx = W / 2, titleY = H * 0.22, y = H * 0.31, by = H * 0.6;
-  if (short) { [sx, bx] = columns(); titleY = safeTop + 56; y = H / 2 - 76; by = H / 2 - 52; }
-  neonTitle('GAME OVER', W / 2, titleY, 42, '#ff2e63');
-  txt('SCORE', sx, y, 14, 'rgba(255,255,255,0.6)', 'center', '800');
-  txt(score.toLocaleString(), sx, y + 36, 46, '#ffffff', 'center', '900');
-  if (isNewBest) {
-    ctx.save(); ctx.translate(sx, y + 78); ctx.scale(1 + Math.sin(T * 6) * 0.06, 1 + Math.sin(T * 6) * 0.06);
-    neonTitle('NEW BEST!', 0, 0, 22, '#ffd23f'); ctx.restore();
-  } else txt('BEST  ' + save.best.toLocaleString(), sx, y + 78, 16, '#ffd23f', 'center', '800');
-  txt(`Wave ${wave}   •   ${kills} kills`, sx, y + 112, 15, 'rgba(255,255,255,0.75)', 'center', '700');
-  coinIcon(sx - 32, y + 144, 8);
-  txt('+' + runCoins, sx - 18, y + 145, 20, '#ffd23f', 'left', '900');
-  if (overT > 0.7) {
-    button(bx - 110, by, 220, 62, 'PLAY AGAIN', () => newGame(), '#38e8ff', 24);
-    button(bx - 110, by + 76, 105, 50, 'UPGRADES', () => { state = 'shop'; }, '#c77dff', 15);
-    button(bx + 5, by + 76, 105, 50, 'HOME', () => { state = 'menu'; }, '#ff2e63', 15);
-  }
+  const h = short ? 256 : Math.max(520, areaH());
+  fit(short ? 560 : 300, h, () => {
+    let sx = 150, bx = 150, titleY = h * 0.2, y = h * 0.3, by = h * 0.61;
+    if (short) { sx = 140; bx = 440; titleY = 26; y = 86; by = 104; }
+    neonTitle('GAME OVER', short ? 280 : 150, titleY, 42, '#ff2e63');
+    txt('SCORE', sx, y, 14, 'rgba(255,255,255,0.6)', 'center', '800');
+    txt(score.toLocaleString(), sx, y + 36, 46, '#ffffff', 'center', '900');
+    if (isNewBest) {
+      ctx.save(); ctx.translate(sx, y + 78); ctx.scale(1 + Math.sin(T * 6) * 0.06, 1 + Math.sin(T * 6) * 0.06);
+      neonTitle('NEW BEST!', 0, 0, 22, '#ffd23f'); ctx.restore();
+    } else txt('BEST  ' + save.best.toLocaleString(), sx, y + 78, 16, '#ffd23f', 'center', '800');
+    txt(`Wave ${wave}   •   ${kills} kills`, sx, y + 112, 15, 'rgba(255,255,255,0.75)', 'center', '700');
+    coinIcon(sx - 32, y + 144, 8);
+    txt('+' + runCoins, sx - 18, y + 145, 20, '#ffd23f', 'left', '900');
+    if (overT > 0.7) {
+      button(bx - 110, by, 220, 62, 'PLAY AGAIN', () => newGame(), '#38e8ff', 24);
+      button(bx - 110, by + 76, 105, 50, 'UPGRADES', () => { state = 'shop'; }, '#c77dff', 15);
+      button(bx + 5, by + 76, 105, 50, 'HOME', () => { state = 'menu'; }, '#ff2e63', 15);
+    }
+  });
 }
 
 function render() {
@@ -1103,6 +1140,7 @@ function render() {
 // ---------- Input ----------
 function toLocal(e) {
   const r = cv.getBoundingClientRect();
+  if (turned) return { x: (e.clientY - r.top) / scale, y: (r.right - e.clientX) / scale };
   return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
 }
 function hitButton(p) {
@@ -1136,7 +1174,20 @@ cv.addEventListener('pointermove', (e) => {
   lastPtr = p;
 });
 function release(e) { if (e.pointerId === pid) { touching = false; pid = null; } }
-cv.addEventListener('pointerup', release);
+// Android browsers: real fullscreen + landscape lock. Only allowed from a tap, and
+// iPhones do not support it at all; there the turned canvas does the job.
+function goLandscape() {
+  const el = document.documentElement, so = window.screen && screen.orientation;
+  if (!TOUCH || window.Capacitor || !so || !so.lock || !el.requestFullscreen) return;
+  const lock = () => so.lock('landscape').catch(() => { /* not supported here */ });
+  if (document.fullscreenElement) { lock(); return; }
+  el.requestFullscreen({ navigationUI: 'hide' }).then(lock).catch(() => { /* refused: stay turned */ });
+}
+cv.addEventListener('pointerup', (e) => {
+  initAudio(); // phones only unlock sound when the finger lifts
+  if (!document.fullscreenElement && !(state === 'play' && started)) goLandscape();
+  release(e);
+});
 cv.addEventListener('pointercancel', release);
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1148,7 +1199,7 @@ window.addEventListener('keydown', (e) => {
   initAudio();
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
-window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; pauseGame(); });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; if (!TOUCH) pauseGame(); }); // phones use visibilitychange
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { pauseGame(); if (AC) AC.suspend(); }
   else if (AC) AC.resume();
@@ -1157,6 +1208,9 @@ window.addEventListener('resize', resize);
 // iOS reports the old size right after a rotation, so measure again once it settles
 window.addEventListener('orientationchange', () => { for (const ms of [100, 350, 700]) setTimeout(resize, ms); });
 if (window.visualViewport) visualViewport.addEventListener('resize', resize);
+document.addEventListener('fullscreenchange', resize);
+// notch / navigation-bar insets can change without any resize event
+if (window.ResizeObserver) new ResizeObserver(resize).observe(safeProbe, { box: 'border-box' });
 // iOS ignores user-scalable=no: block pinch zoom
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
