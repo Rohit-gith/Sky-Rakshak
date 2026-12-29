@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#120530">
+<meta name="description" content="Sky Rakshak: neon arcade shooter. Touch to fight, let go to slow time.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sky Rakshak">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-24 -24 48 48'%3E%3Crect x='-24' y='-24' width='48' height='48' rx='10' fill='%23120530'/%3E%3Cpath d='M0-19 6-5 17 7v5L6 9 0 13-6 9l-11 3V7L-6-5z' fill='%2338e8ff'/%3E%3C/svg%3E">
+<title>Sky Rakshak</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #05010f;
+    overscroll-behavior: none;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* fixed, so mobile browsers cannot scroll or bounce the page */
+  body {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(#120530, #070218 60%, #02010a);
+  }
+  canvas { display: block; flex: none; touch-action: none; }
+  /* read by game.js to keep the HUD clear of notches and gesture bars */
+  #safe {
+    position: fixed; top: 0; left: 0; width: 0; height: 0; pointer-events: none; visibility: hidden;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+</style>
+</head>
+<body>
+<div id="safe"></div>
+<canvas id="game"></canvas>
+<script src="game.js"></script>
+</body>
+</html>

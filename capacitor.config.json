@@ -1,0 +1,9 @@
+{
+  "appId": "com.skyrakshak.game",
+  "appName": "Sky Rakshak",
+  "webDir": "www",
+  "backgroundColor": "#05010f",
+  "android": {
+    "backgroundColor": "#05010f"
+  }
+}
